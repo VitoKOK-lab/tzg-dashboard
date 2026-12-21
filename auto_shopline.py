@@ -58,6 +58,21 @@ def is_logged_in(page):
     # 只要不在 SSO 登入頁，且在 shoplineapp.com 後台，就視為已登入
     return 'admin.shoplineapp.com' in url and 'sso.' not in url and '/oauth/' not in url
 
+# 2FA 驗證碼欄位：排除帳號、密碼、隱藏欄位後，看得見的文字/數字輸入框
+OTP_CANDIDATES = (
+    'input:not([type="email"]):not([type="password"]):not([type="hidden"])'
+    ':not([type="checkbox"]):not([type="radio"]):not([type="submit"])'
+    ':not([name*="email"]):not([name*="account"]):not([name*="user"])'
+)
+
+
+def _visible(loc):
+    try:
+        return loc.is_visible() and loc.is_enabled()
+    except Exception:
+        return False
+
+
 def manual_login(page):
     """開啟瀏覽器讓使用者手動登入（含 2FA）"""
     log('=' * 50)
@@ -91,43 +106,52 @@ def manual_login(page):
     except PlaywrightTimeout:
         log('[!] 找不到密碼欄位，可能已跳過')
 
-    # ── 步驟 3：等使用者輸入 2FA，偵測到 2FA 欄位後自動送出 ──
+    # ── 步驟 3：2FA 驗證碼 ──
+    # 舊版只等 15 秒、只認少數幾種欄位名稱，Shopline 的驗證碼頁對不上就直接跳過
+    # （2026-12-21 實測：有 TZG_TOTP_SECRET 也沒自動填）。改成輪詢最多 90 秒，
+    # 任何「看得見、不是帳號密碼」的輸入框都當驗證碼欄位；6 格分開的輸入框用鍵盤逐字打。
     log('等待 2FA 驗證碼頁面...')
-    try:
-        # 常見的 2FA 輸入框選擇器
-        page.wait_for_selector(
-            'input[name*="otp"], input[name*="code"], input[name*="token"], '
-            'input[placeholder*="驗證"], input[placeholder*="code"], '
-            'input[autocomplete="one-time-code"]',
-            timeout=15000
-        )
-        otp_input = page.locator(
-            'input[name*="otp"], input[name*="code"], input[name*="token"], '
-            'input[placeholder*="驗證"], input[placeholder*="code"], '
-            'input[autocomplete="one-time-code"]'
-        ).first
-
-        # .env 有 TZG_TOTP_SECRET 就自動填驗證碼（排程半夜也能自己重新登入）
-        if TOTP_SECRET and HAS_PYOTP:
-            otp_input.fill(pyotp.TOTP(TOTP_SECRET).now())
-            log('已自動填入 2FA 驗證碼（TZG_TOTP_SECRET）')
-        else:
-            log('偵測到 2FA 輸入框，請在 Chromium 視窗輸入驗證碼...')
-
-        # 監聽：當輸入框有 6 個字元時自動點送出
-        for _ in range(60):  # 最多等 60 秒
-            val = otp_input.input_value()
-            if val and len(val.replace(' ', '')) >= 6:
-                page.wait_for_timeout(300)
-                page.locator('button[type="submit"], input[type="submit"]').first.click()
-                log('已自動送出 2FA 驗證碼')
+    auto = bool(TOTP_SECRET and HAS_PYOTP)
+    if not auto:
+        log('（.env 沒有 TZG_TOTP_SECRET 或缺 pyotp，需要在 Chromium 視窗手動輸入驗證碼）')
+    filled = False
+    for i in range(90):
+        if re.search(r'/admin/tzgrotw251(/|$)', page.url) and 'sso' not in page.url:
+            break  # 已進後台（可能不需要 2FA）
+        boxes = [b for b in page.locator(OTP_CANDIDATES).all() if _visible(b)]
+        if boxes and not filled:
+            if not auto:
+                log('偵測到 2FA 輸入框，請在 Chromium 視窗輸入驗證碼...')
                 break
-            page.wait_for_timeout(1000)
-        else:
-            log('[!] 未偵測到輸入完成，請手動點送出')
-
-    except PlaywrightTimeout:
-        log('[!] 未偵測到 2FA 頁面（可能此帳號不需要 2FA）')
+            code = pyotp.TOTP(TOTP_SECRET).now()
+            try:
+                if len(boxes) >= 6:          # 6 格分開的驗證碼欄位
+                    boxes[0].click()
+                    page.keyboard.type(code, delay=80)
+                else:
+                    boxes[0].fill(code)
+                page.wait_for_timeout(400)
+                page.keyboard.press('Enter')
+                page.wait_for_timeout(800)
+                btn = page.locator('button[type="submit"]:visible, input[type="submit"]:visible')
+                if btn.count() and 'sso' in page.url:
+                    btn.first.click()
+                filled = True
+                log(f'已自動填入並送出 2FA 驗證碼（{len(boxes)} 個欄位）')
+            except Exception as e:
+                log(f'[!] 自動填 2FA 失敗：{e}')
+                break
+        page.wait_for_timeout(1000)
+    else:
+        if not filled:
+            log('[!] 90 秒內沒找到 2FA 輸入框，截圖：debug_2fa.png')
+            try:
+                page.screenshot(path='debug_2fa.png', full_page=True)
+                log('  頁面輸入框：' + json.dumps(page.evaluate(
+                    "() => [...document.querySelectorAll('input')].map(e => ({type:e.type,name:e.name,id:e.id,ph:e.placeholder,ml:e.maxLength}))"
+                ), ensure_ascii=False)[:600])
+            except Exception:
+                pass
 
     # ── 最終等待：跳轉到後台（最多 3 分鐘）──
     log('等待進入後台...')
