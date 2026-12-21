@@ -91,13 +91,27 @@ if [ -f ".env" ]; then
         echo "    分開抓比較能拿到本月新單。"
         echo
 
+        # 背景下載；回傳 3 = Shopline 登入過期且無法自動登入 →
+        # 跳通知 + 改用看得見的瀏覽器重跑一次，讓人當場登入（最多等 3 分鐘）
+        download_range() {
+            TZG_HEADLESS=1 "$PYTHON" auto_shopline.py --start "$1" --end "$2"
+            local rc=$?
+            if [ $rc -eq 3 ]; then
+                echo "  ⚠️  Shopline 登入過期，打開瀏覽器視窗等你登入..."
+                notify "🔐 TZG Dashboard 需要登入 Shopline" "請在跳出的瀏覽器視窗登入並輸入 Google Authenticator 驗證碼（3 分鐘內）"
+                TZG_HEADLESS=0 "$PYTHON" auto_shopline.py --start "$1" --end "$2"
+                rc=$?
+            fi
+            return $rc
+        }
+
         echo "--- [A] 抓上月整月 ---"
-        TZG_HEADLESS=1 "$PYTHON" auto_shopline.py --start "$LASTMONTH_START" --end "$LASTMONTH_END"
+        download_range "$LASTMONTH_START" "$LASTMONTH_END"
         rc_a=$?
 
         echo
         echo "--- [B] 抓本月至今 ---"
-        TZG_HEADLESS=1 "$PYTHON" auto_shopline.py --start "$THISMONTH_START" --end "$TODAY"
+        download_range "$THISMONTH_START" "$TODAY"
         rc_b=$?
 
         if [ $rc_a -ne 0 ] && [ $rc_b -ne 0 ]; then

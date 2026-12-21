@@ -44,6 +44,10 @@ SESSION_FILE = Path('./shopline_session.json')   # 儲存登入 Session
 # 排程模式可用環境變數 TZG_HEADLESS=1 強制 headless（launchd 半夜自動跑用）
 HEADLESS = os.getenv('TZG_HEADLESS', '0') == '1'
 
+# 背景模式登入失敗（Session 過期、自動 2FA 也過不了）時的結束碼：
+# 主流程.sh 看到 3 會跳通知、改用看得見的瀏覽器重跑一次讓人登入
+LOGIN_NEEDED_EXIT = 3
+
 def log(msg):
     print(f'[{datetime.now():%H:%M:%S}] {msg}')
 
@@ -97,14 +101,18 @@ def manual_login(page):
             'input[autocomplete="one-time-code"]',
             timeout=15000
         )
-        log('偵測到 2FA 輸入框，請在 Chromium 視窗輸入驗證碼...')
-
-        # 等使用者輸入完 6 位數字後自動送出
         otp_input = page.locator(
             'input[name*="otp"], input[name*="code"], input[name*="token"], '
             'input[placeholder*="驗證"], input[placeholder*="code"], '
             'input[autocomplete="one-time-code"]'
         ).first
+
+        # .env 有 TZG_TOTP_SECRET 就自動填驗證碼（排程半夜也能自己重新登入）
+        if TOTP_SECRET and HAS_PYOTP:
+            otp_input.fill(pyotp.TOTP(TOTP_SECRET).now())
+            log('已自動填入 2FA 驗證碼（TZG_TOTP_SECRET）')
+        else:
+            log('偵測到 2FA 輸入框，請在 Chromium 視窗輸入驗證碼...')
 
         # 監聽：當輸入框有 6 個字元時自動點送出
         for _ in range(60):  # 最多等 60 秒
@@ -396,9 +404,15 @@ def run(month_start=None, month_end=None):
         # 如果跳到 SSO 頁，代表 Session 過期或不存在
         if 'sso' in page.url or not is_logged_in(page):
             log('Session 已過期或不存在，需要重新登入')
+            # 背景模式又沒有 TOTP 金鑰 → 沒人能輸驗證碼，直接回報 3，
+            # 讓主流程.sh 改用「看得見的瀏覽器」重跑、跳出來讓人登入
+            if HEADLESS and not (TOTP_SECRET and HAS_PYOTP):
+                log('[X] 背景模式無法輸入 2FA 驗證碼，需要人工登入（exit 3）')
+                browser.close()
+                sys.exit(LOGIN_NEEDED_EXIT)
             if not manual_login(page):
                 browser.close()
-                sys.exit(1)
+                sys.exit(LOGIN_NEEDED_EXIT if HEADLESS else 1)
 
             # 儲存新 Session
             storage = context.storage_state()
