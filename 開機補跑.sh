@@ -7,18 +7,18 @@ cd "$SCRIPT_DIR"
 
 LATEST="output/dashboard_latest.html"
 
-# 排程只剩每天 23:59 一次,所以改看「距離上次更新幾小時」:
-# 不能用「今天跑過沒」,否則昨晚 23:59 跑完、隔天早上開機又會補跑一次
+# 排程改成每月 1 號更新一次：上次更新若不是這個月（1 號那次錯過了），才補跑
 if [ -f "$LATEST" ]; then
-    AGE_H=$(( ( $(date +%s) - $(stat -f %m "$LATEST") ) / 3600 ))
+    LAST_MONTH_RUN=$(date -r "$(stat -f %m "$LATEST")" +%Y-%m)
 else
-    AGE_H=9999
+    LAST_MONTH_RUN="none"
 fi
+THIS_MONTH=$(date +%Y-%m)
 
-echo "[catchup] 上次更新：$AGE_H 小時前"
+echo "[catchup] 上次更新月份：$LAST_MONTH_RUN（本月 $THIS_MONTH）"
 
-if [ "$AGE_H" -lt 24 ]; then
-    echo "[catchup] 24 小時內已更新過，略過。"
+if [ "$LAST_MONTH_RUN" = "$THIS_MONTH" ]; then
+    echo "[catchup] 這個月已更新過，略過。"
     exit 0
 fi
 

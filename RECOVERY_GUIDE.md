@@ -362,8 +362,8 @@ echo "credentials/" >> .gitignore
 
 排程只有兩個,由 `安裝排程.sh` 依專案實際所在路徑自動產生(不再把寫死路徑的 .plist 放在專案裡):
 
-- `com.tzg.dashboard.daily` - 每天 23:59 同步一次(跑完讓電腦睡眠)
-- `com.tzg.dashboard.boot` - 開機登入時,若超過 24 小時沒更新就補跑
+- `com.tzg.dashboard.monthly` - 每月 1 號 10:07 更新一次(抓上個月整月;2026-12 起暫停每日更新,改用新系統)
+- `com.tzg.dashboard.boot` - 開機登入時,若這個月還沒更新就補跑
 
 **安裝 / 換電腦 / 搬資料夾後重裝(都一樣):**
 

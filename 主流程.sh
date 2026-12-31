@@ -307,4 +307,4 @@ if [ -z "$MODE" ] && [ -f "output/dashboard_latest.html" ]; then
     echo "Opening local preview..."
     open "output/dashboard_latest.html"
 fi
-# 註：23:59 排程跑完後的關機由 pmset repeat shutdown 排定（00:10），不在此腳本處理
+# 註：排程改為每月 1 號 10:07（--auto，跑完不睡眠）。若 Mac 另外設了 pmset repeat shutdown，與本腳本無關
